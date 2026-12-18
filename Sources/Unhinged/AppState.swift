@@ -327,6 +327,21 @@ final class AppState: ObservableObject {
 
     func checkSprite() async {
         switch config.sandboxProvider {
+        case .ssh:
+            let host = config.sshHost
+            guard SSHRemote.valid(host) else { keyApproved = false; spriteStatus = .missing; return }
+            do {
+                try await engine.remote.ensureExists()
+                guard config.sandboxProvider == .ssh, config.sshHost == host else { return }
+                keyApproved = true
+                spriteStatus = .running
+                if lastError?.hasPrefix("SSH setup:") == true { lastError = nil }
+            } catch {
+                guard config.sandboxProvider == .ssh, config.sshHost == host else { return }
+                keyApproved = false
+                spriteStatus = .unknown
+                lastError = error.localizedDescription
+            }
         case .boat: await checkBoat()
         case .sprites: await checkSprites()
         }
@@ -390,6 +405,15 @@ final class AppState: ObservableObject {
         keyApproved = false
         spriteStatus = .missing
         await refreshSetup()
+    }
+
+    func setSSHHost(_ host: String) {
+        guard SSHRemote.valid(host), away.isEmpty, activity == nil, config.sandboxProvider == .ssh else { return }
+        keyApproved = nil
+        spriteStatus = .unknown
+        lastPresync.removeAll()
+        updateConfig { $0.sshHost = host }
+        Task { await checkSprite() }
     }
 
     func setProvider(_ p: SandboxProvider) {

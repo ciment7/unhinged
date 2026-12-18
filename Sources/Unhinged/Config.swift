@@ -64,8 +64,9 @@ struct Config: Codable, Equatable {
     var terminalApp: String = "Terminal"
     /// Whether first-run setup has been finished (or put off with "Finish later").
     var onboarded: Bool = false
-    /// Where the work goes: "sprites" or "boat".
+    /// Where the work goes: "sprites", "boat" or "ssh".
     var provider: String = "sprites"
+    var sshHost = ""
     /// boat.dev: the sandbox size ("small" or "default"), and how long it stays up while
     /// you're away before it stops by itself. The free trial caps that at two hours.
     var boatType: String = "small"
@@ -95,6 +96,7 @@ struct Config: Codable, Equatable {
         take(.terminalApp, \.terminalApp)
         take(.onboarded, \.onboarded)
         take(.provider, \.provider)
+        take(.sshHost, \.sshHost)
         take(.boatType, \.boatType)
         take(.awayHours, \.awayHours)
         self = d

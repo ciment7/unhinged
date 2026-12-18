@@ -22,6 +22,7 @@ struct Handover: Codable, Identifiable, Equatable {
     var claudeLoginHash: String?
     /// Which sandbox provider ("sprites" or "boat") this hand-over went to.
     var provider: String?
+    var sshHost: String?
     var sentAt: Date
     var state: State
     var note: String?
@@ -96,7 +97,9 @@ final class HandoverEngine: @unchecked Sendable {
 
     /// The remote a specific hand-over was sent to, even if the user later switched providers.
     func remote(for h: Handover) -> any SandboxRemote {
-        config.remote(for: h.provider)
+        var target = config
+        if let host = h.sshHost { target.sshHost = host }
+        return target.remote(for: h.provider)
     }
 
     private func update(_ h: Handover) {
@@ -147,15 +150,26 @@ final class HandoverEngine: @unchecked Sendable {
             throw LidError("Could not find the conversation file for \(s.title).")
         }
 
-        // Your logins go with the work. Read them first: if they are missing, nothing has been stopped.
-        let creds = try await Credentials.gather()
-        if creds.githubToken == nil { step("no GitHub token found; git push from the sandbox will not work") }
-
-        // Warm up the SSH connection while Claude stops.
+        let ssh = config.sandboxProvider == .ssh
+        let creds: ShippedCredentials?
+        if ssh {
+            guard !active.contains(where: { $0.repoRoot == root }) else {
+                throw LidError("Another session is already using this SSH workspace.")
+            }
+            // Validate the destination before interrupting the local agent.
+            try await remote.ensureExists()
+            try await remote.prepare(repoRoot: root, transcriptDir: tdir)
+            let auth = await remote.run(SSHRemote.path + "; claude auth status >/dev/null", stdin: nil, timeout: 15)
+            guard auth.ok else { throw LidError("Sign in to Claude Code on the SSH host first (claude auth login).") }
+            creds = nil
+        } else {
+            creds = try await Credentials.gather()
+            if creds?.githubToken == nil { step("no GitHub token found; git push from the sandbox will not work") }
+        }
         async let warm = remote.run("true")
-
-        // One writer at a time: stop Claude here before copying its conversation.
-        _ = await ClaudeSessions.stop(pid: s.pid)
+        guard await ClaudeSessions.stop(pid: s.pid) else {
+            throw LidError("Local Claude did not stop. Aborting to avoid concurrent writers.")
+        }
         step("stopped local Claude")
 
         guard let tree = await Git.workingTree(root), let files = await Git.filesToSend(root) else {
@@ -163,14 +177,15 @@ final class HandoverEngine: @unchecked Sendable {
         }
         var h = Handover(id: Self.newID(), sessionId: s.sessionId, title: s.title, cwd: s.cwd,
                          repoRoot: root, transcriptDir: tdir, treeAtSend: tree,
-                         claudeLoginHash: creds.claudeHash, provider: config.provider, sentAt: Date(), state: .sending)
+                         claudeLoginHash: creds?.claudeHash, provider: config.provider,
+                         sshHost: ssh ? config.sshHost : nil, sentAt: Date(), state: .sending)
         update(h)
 
         do {
             let w = await warm
             guard w.ok else { throw LidError("Could not reach the sandbox: \(w.errorLine)") }
             step("connected")
-            try await remote.prepare(repoRoot: root, transcriptDir: tdir)
+            if !ssh { try await remote.prepare(repoRoot: root, transcriptDir: tdir) }
             step("prepared")
 
             // The project and the conversation (plus its side folder of subagents and large
@@ -183,14 +198,14 @@ final class HandoverEngine: @unchecked Sendable {
             // carries, so the logins, .git, the files and the conversation all go at once.
             let conversationArgs = sources + ["\(remote.guest):.claude/projects/\(tdir)/"]
             let handoverID = h.id
-            async let logins: Void = remote.installCredentials(creds, handoverID: handoverID)
+            async let logins: Void = installIfNeeded(creds, id: handoverID)
             async let conversation = remote.rsync(conversationArgs)
             async let project: Void = copyProject(root: root, files: files)
             try await logins
             try await project
             var r = await conversation
             guard r.ok else { throw LidError("Copying the conversation failed: \(r.errorLine)") }
-            step("copied \(files.count) files, the conversation and your logins")
+            step("copied \(files.count) files and the conversation")
 
             // Remove files deleted on the Mac since an earlier visit (ignored files such as
             // node_modules installed on the Sprite stay), then start Claude, detached.
@@ -225,6 +240,10 @@ final class HandoverEngine: @unchecked Sendable {
         }
     }
 
+    private func installIfNeeded(_ creds: ShippedCredentials?, id: String) async throws {
+        if let creds { try await remote.installCredentials(creds, handoverID: id) }
+    }
+
     /// rsync of `.git` (mirrored exactly) and then the working files. Only what changed moves.
     private func copyProject(root: String, files: [String]) async throws {
         let listPath = NSTemporaryDirectory() + "unhinged-files-\(UUID().uuidString)"
@@ -255,6 +274,7 @@ final class HandoverEngine: @unchecked Sendable {
     /// Takes the logins off the sandbox. If Claude refreshed its login there, and the Mac still
     /// holds the one that went up, the refreshed one replaces it in the Keychain.
     private func reclaimCredentials(_ h: Handover, step: (String) -> Void) async {
+        if h.provider == SandboxProvider.ssh.rawValue { return }
         guard let back = await remote(for: h).collectCredentials(handoverID: h.id) else {
             step("logins removed from the sandbox")
             return

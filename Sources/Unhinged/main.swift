@@ -34,7 +34,7 @@ enum CLI {
         switch args[0] {
         case "status":
             let provider = config.sandboxProvider
-            let name = provider == .boat ? (BoatState.load()?.sandboxId ?? "not created") : config.spriteName
+            let name = provider == .ssh ? config.sshHost : provider == .boat ? (BoatState.load()?.sandboxId ?? "not created") : config.spriteName
             print("provider: \(provider.name)")
             if provider == .sprites { print("org:      \(config.org)") }
             print("sandbox:  \(name) (\(await engine.remote.status().rawValue))")
@@ -46,6 +46,21 @@ enum CLI {
             return 0
 
         case "setup":
+            if config.sandboxProvider == .ssh || value("--ssh") != nil {
+                if let host = value("--ssh") {
+                    guard engine.active.isEmpty, SSHRemote.valid(host) else {
+                        print("Use a valid SSH alias with no active hand-overs."); return 1
+                    }
+                    config.provider = "ssh"
+                    config.sshHost = host
+                }
+                do {
+                    try await SSHRemote(config: config).ensureExists()
+                    if value("--ssh") != nil { config.save() }
+                    print("SSH ready: " + config.sshHost + ". Sign in to Claude Code on that Linux account.")
+                    return 0
+                } catch { print(error.localizedDescription); return 1 }
+            }
             guard config.sandboxProvider == .boat || !config.org.isEmpty else {
                 print("No Sprites org yet. Log in with the sprite CLI first (sprite login), then run setup again.")
                 return 1
@@ -330,7 +345,11 @@ enum CLI {
                     if app.config.org.isEmpty { app.config.org = "your-org" }
                 }
                 app.angle = 112
-                if boat {
+                if value("--provider") == "ssh" {
+                    app.config.provider = "ssh"
+                    app.config.sshHost = "office-agent"
+                    app.deviceCode = nil
+                } else if boat {
                     app.config.provider = "boat"
                     app.hasBoatKey = state != "fresh" && state != "connecting"
                     app.deviceCode = nil
@@ -475,6 +494,7 @@ enum CLI {
             }
 
         case "check-github":
+            guard config.sandboxProvider != .ssh else { print("SSH uses the remote account’s Git credentials."); return 1 }
             // Ships the logins the way a hand-over does, reaches a GitHub repo over HTTPS and
             // over an SSH-style URL (rewritten to HTTPS), then takes the logins off again.
             guard let repo = value("--repo") else { print("usage: Unhinged check-github --repo OWNER/NAME"); return 64 }

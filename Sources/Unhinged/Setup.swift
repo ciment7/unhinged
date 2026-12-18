@@ -17,7 +17,7 @@ extension AppState {
     /// Required steps before a hand-over can work: 4 for Sprites (Claude, org, SSH key, sandbox),
     /// 3 for boat.dev (Claude, verified API key, sandbox).
     var setupRequiredTotal: Int {
-        config.sandboxProvider == .boat ? 3 : 4
+        config.sandboxProvider == .sprites ? 4 : 3
     }
 
     var setupRequiredDone: Bool {
@@ -25,6 +25,7 @@ extension AppState {
     }
 
     var setupRequiredCount: Int {
+        if config.sandboxProvider == .ssh { return [hasClaudeLogin == true, accountReady, sandboxReady].filter { $0 }.count }
         if config.sandboxProvider == .boat {
             return [hasClaudeLogin == true, hasBoatKey == true && keyApproved == true, sandboxReady].filter { $0 }.count
         }
@@ -36,6 +37,7 @@ extension AppState {
         SandboxProvider.allCases.filter { p in
             switch p {
             case .sprites: return !config.org.isEmpty
+            case .ssh: return SSHRemote.valid(config.sshHost)
             case .boat: return hasBoatKey == true
             }
         }
@@ -43,7 +45,8 @@ extension AppState {
 
     /// Sprites: an org from the sprite CLI. boat.dev: an API key in the Keychain.
     var accountReady: Bool {
-        config.sandboxProvider == .boat ? hasBoatKey == true : !config.org.isEmpty
+        if config.sandboxProvider == .ssh { return SSHRemote.valid(config.sshHost) }
+        return config.sandboxProvider == .boat ? hasBoatKey == true : !config.org.isEmpty
     }
 
     var sandboxReady: Bool {
@@ -58,7 +61,7 @@ extension AppState {
             updateConfig { $0.org = org }
         }
         await checkSprite()
-        hasGitHubToken = await Credentials.githubToken() != nil
+        if config.sandboxProvider != .ssh { hasGitHubToken = await Credentials.githubToken() != nil }
         // Checked whichever sandbox is in use, so the menu's switcher knows what's set up.
         hasBoatKey = await BoatKey.read() != nil
         if Bundle.main.bundleIdentifier != nil {
@@ -136,6 +139,7 @@ struct SetupPane: View {
     @State var byHand: Bool
     /// False for offscreen renders: no checks, so nothing touches the real config.
     var live = true
+    @State private var sshDraft = ""
     @State private var orgDraft = ""
     @State private var keyDraft = ""
     @State private var keyState: KeyState = .idle
@@ -156,7 +160,7 @@ struct SetupPane: View {
 
             if app.setupRequiredDone {
                 readyBanner
-            } else if !byHand {
+            } else if !byHand && app.config.sandboxProvider != .ssh {
                 agentCard
             }
 
@@ -170,11 +174,9 @@ struct SetupPane: View {
                     Divider()
                     connectRow
                 }
-                Divider()
-                sandboxRow
+                if app.config.sandboxProvider != .ssh { Divider(); sandboxRow }
                 if byHand || app.setupRequiredDone {
-                    Divider()
-                    githubRow
+                    if app.config.sandboxProvider != .ssh { Divider(); githubRow }
                     Divider()
                     lidRow
                     Divider()
@@ -297,7 +299,7 @@ struct SetupPane: View {
                                 .foregroundStyle(.primary)
                             Spacer()
                             if configured {
-                                Text("Ready")
+                                Text(provider == .ssh && (!selected || !app.sandboxReady) ? "Saved" : "Ready")
                                     .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(.green)
                                     .padding(.horizontal, 5)
@@ -344,7 +346,7 @@ struct SetupPane: View {
 
     private var footer: some View {
         HStack {
-            if !app.setupRequiredDone {
+            if !app.setupRequiredDone && app.config.sandboxProvider != .ssh {
                 Button(byHand ? "Let Claude Code do it" : "Set up by hand") {
                     byHand.toggle()
                 }
@@ -378,7 +380,24 @@ struct SetupPane: View {
     }
 
     @ViewBuilder private var accountRow: some View {
-        if app.config.sandboxProvider == .boat {
+        if app.config.sandboxProvider == .ssh {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Dedicated Linux host · ~/.ssh/config").font(.headline)
+                HStack {
+                    TextField("SSH alias, e.g. office-agent", text: $sshDraft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Save & test") { app.setSSHHost(sshDraft) }
+                        .disabled(!SSHRemote.valid(sshDraft))
+                }
+                .disabled(!app.away.isEmpty || app.activity != nil)
+                Text(app.sandboxReady ? "Connected to " + app.config.sshHost : (app.lastError ?? "Verify the host key with ssh first."))
+                    .foregroundStyle(app.sandboxReady ? Color.green : Color.secondary)
+                Text("Uses the host’s Claude login. Active projects may sync immediately. Use an isolated VM, as the runner can bypass permission prompts.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 11)).padding(.vertical, 8)
+            .onAppear { sshDraft = app.config.sshHost }
+        } else if app.config.sandboxProvider == .boat {
             boatAccountRow
         } else {
             spritesAccountRow

@@ -11,10 +11,10 @@ import SwiftUI
 enum SandboxStatus: String { case running, warm, cold, missing, unknown }
 
 enum SandboxProvider: String, CaseIterable, Identifiable {
-    case sprites, boat
+    case sprites, boat, ssh
     var id: String { rawValue }
-    var name: String { self == .sprites ? "Sprites" : "boat.dev" }
-    var tagline: String { self == .sprites ? "SSH · auto-sleep" : "API key · auto-stop" }
+    var name: String { self == .ssh ? "SSH" : self == .sprites ? "Sprites" : "boat.dev" }
+    var tagline: String { self == .ssh ? "Own Linux host" : self == .sprites ? "SSH · auto-sleep" : "API key · auto-stop" }
     var accent: Color {
         self == .sprites
             ? Color(red: 0.68, green: 0.50, blue: 0.94)
@@ -75,10 +75,12 @@ extension SandboxRemote {
     /// Installs the runner script and makes the project path exist with the same absolute path
     /// as on the Mac, because Claude Code finds a conversation by its working directory.
     func prepare(repoRoot: String, transcriptDir: String) async throws {
-        let cmd = [
-            "set -e",
+        let workspace = try config.sandboxProvider == .ssh ? SSHRemote.workspace(repoRoot) : [
             "sudo -n mkdir -p \(Shell.q(repoRoot))",
             "sudo -n chown \"$(id -un):$(id -gn)\" \(Shell.q(repoRoot))",
+        ].joined(separator: " && ")
+        let cmd = [
+            "set -e", workspace,
             "mkdir -p ~/.unhinged/h ~/.claude/projects/\(Shell.q(transcriptDir))",
             "head -c \(Runner.script.utf8.count) > ~/.unhinged/runner.sh",
             "chmod +x ~/.unhinged/runner.sh",
@@ -97,7 +99,13 @@ extension Config {
 
     func remote(for providerRaw: String?) -> any SandboxRemote {
         let p = providerRaw.flatMap(SandboxProvider.init(rawValue:)) ?? sandboxProvider
-        return p == .boat ? BoatRemote(config: self) : SpriteRemote(config: self)
+        var target = self
+        target.provider = p.rawValue
+        switch p {
+        case .ssh: return SSHRemote(config: target)
+        case .boat: return BoatRemote(config: target)
+        case .sprites: return SpriteRemote(config: target)
+        }
     }
 }
 
@@ -105,6 +113,7 @@ extension AppState {
     /// The sandbox's name for the menu: the Sprite's name, or boat.dev's sandbox id.
     var sandboxName: String {
         switch config.sandboxProvider {
+        case .ssh: return config.sshHost
         case .sprites: return config.spriteName
         case .boat: return BoatState.load()?.sandboxId ?? "boat.dev sandbox"
         }
@@ -149,7 +158,7 @@ struct SandboxMark: View {
                     .clipShape(Circle())
             }
         } else {
-            Image(systemName: "cloud")
+            Image(systemName: provider == .ssh ? "server.rack" : "cloud")
                 .font(.system(size: height * 0.9))
         }
     }

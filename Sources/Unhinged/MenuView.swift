@@ -1095,7 +1095,7 @@ private struct BigHingeStage: View {
                 Circle()
                     .fill(isEngaged ? provider.badgeFill : Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08))
                     .frame(width: 34, height: 34)
-                SandboxMark(provider: .boat, height: 12.5)
+                SandboxMark(provider: provider, height: 12.5)
                     .foregroundStyle(isEngaged ? Color.white : Color.primary.opacity(0.45))
             }
         }
@@ -1862,7 +1862,7 @@ private struct SettingsPane: View {
                             if p == .sprites {
                                 SandboxMark(provider: .sprites, height: 22)
                             } else {
-                                SandboxMark(provider: .boat, height: 10)
+                                SandboxMark(provider: p, height: 10)
                                     .foregroundStyle(.white)
                             }
                         }
@@ -1886,7 +1886,7 @@ private struct SettingsPane: View {
                             .buttonStyle(.plain)
                             .help("Click to copy sandbox name")
 
-                            Text(p == .boat
+                            Text(p == .ssh ? "SSH · self-hosted Linux" : p == .boat
                                  ? "\(app.config.boatType == "small" ? "Small" : "Default") VM · auto-stops"
                                  : (app.config.org.isEmpty ? "Sprites · no org yet" : "Sprites · org: \(app.config.org)"))
                                 .font(.system(size: 10.5))

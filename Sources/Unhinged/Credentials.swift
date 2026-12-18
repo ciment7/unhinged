@@ -94,6 +94,7 @@ extension SandboxRemote {
     /// Writes Claude's login and the GitHub setup on the Sprite. The token goes to a 0600 file
     /// the runner reads and deletes as it starts. Everything travels over stdin, never argv.
     func installCredentials(_ c: ShippedCredentials, handoverID: String) async throws {
+        guard config.sandboxProvider != .ssh else { throw LidError("SSH uses its own credentials.") }
         var gitSetup = [
             // GitHub over HTTPS with the token from the runner's environment. SSH remotes are
             // rewritten to HTTPS, because the Mac's SSH agent is asleep.
@@ -128,6 +129,7 @@ extension SandboxRemote {
     /// Takes the logins back off the Sprite. Returns Claude's login as it is there now,
     /// which may have been refreshed while you were away.
     func collectCredentials(handoverID: String) async -> Data? {
+        guard config.sandboxProvider != .ssh else { return nil }
         let r = await run("cat ~/.claude/.credentials.json 2>/dev/null; rm -f ~/.claude/.credentials.json ~/.unhinged/h/\(handoverID)/secrets")
         guard r.ok else { return nil }
         let data = Data(r.trimmed.utf8)

@@ -1,3 +1,5 @@
+> **Self-hosted SSH fork** — [Setup and safety notes](docs/ssh.md). Build this fork for SSH support. The download links below refer to upstream cloud-only builds.
+
 <div align="center">
 
 <img src="docs/media/icon.png" width="112" height="112" alt="Unhinged icon" />
